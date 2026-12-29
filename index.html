@@ -948,15 +948,6 @@
         html += `<div style="font-size:${(dateSize * scale).toFixed(1)}px; font-family:monospace; font-weight:700; flex-shrink:0; margin-bottom:${1*scale}px;">${code}</div>`;
       }
       if (showName) {
-        html += `<div style="font-size:${(nameSize * scale).toFixed(1)}px; font-weight:600; line-height:1.45; width:100%; word-break:break-word; flex-shrink:0; margin-bottom:${1*scale}px;">${name}</div>`;
-      }
-      if (showMfg || showExp) {
-        html += `<div style="font-size:${(dateSize * scale).toFixed(1)}px; line-height:1.35; width:100%; text-align:left; flex-shrink:0;">`;
-        if (showMfg) html += `<div>วันที่ผลิต : ${formatDateThai(mfg, yearType)}</div>`;
-        if (showExp) html += `<div>ควรใช้ก่อน : ${formatDateThai(exp, yearType)}</div>`;
-        html += `</div>`;
-      }
-      if (showName) {
         html += `<div style="font-size:${(nameSize * scale).toFixed(1)}px; font-weight:600; line-height:1.55; width:100%; word-break:break-word; flex-shrink:0; margin-bottom:${2.5*scale}px;">${name}</div>`;
       }
       if (showMfg || showExp) {
@@ -1254,7 +1245,7 @@
       setTimeout(() => window.print(), 250);
     }
 
-    // ================= EXPORT & SHARE PDF (300 DPI) =================
+    // ================= EXPORT & SHARE PDF (600 DPI คมชัด) =================
     function shareOrDownloadPDF(action = 'download') {
       const isQuick = currentMode === 'quick';
       const w = Number(document.getElementById(isQuick ? 'q-width' : 'f-width').value) || 32;
@@ -1288,8 +1279,8 @@
       const exp = new Date(mfg.getTime());
       exp.setMonth(exp.getMonth() + shelf);
 
-    function renderCellToDataURL() {
-        const dpiScale = 24; // เพิ่มเป็น ~600 DPI เพื่อความคมชัดสูงสุด
+      function renderCellToDataURL() {
+        const dpiScale = 24; // ~600 DPI เพื่อความคมชัดสูงสุด
         const cw = Math.round(w * dpiScale);
         const ch = Math.round(h * dpiScale);
         const canvas = document.createElement('canvas');
@@ -1329,18 +1320,17 @@
           const drawH = Math.round(bcCanvas.height * ratio);
           const drawX = Math.round((cw - drawW) / 2);
           ctx.drawImage(bcCanvas, drawX, curY, drawW, drawH);
-          curY += drawH + (dpiScale * 0.8);
+          curY += drawH + (dpiScale * 1.2);
         } else if (showCode) {
           ctx.font = `700 ${Math.round(dateSize * dpiScale * 0.34)}px monospace`;
           ctx.textAlign = 'center';
           ctx.fillText(code, cw / 2, curY + (dpiScale * 2.2));
           curY += dpiScale * 3.0;
-          curY += drawH + (dpiScale * 1.2); // เดิม 0.8 เพิ่มเป็น 1.2 ให้ห่างจากบาร์โค้ด
         }
 
         if (showName) {
           const fSize = Math.round(nameSize * dpiScale * 0.34);
-          ctx.font = `700 ${fSize}px Sarabun, sans-serif`; // เปลี่ยนเป็นตัวหนา 700 เพื่อให้เส้นชัดขึ้น
+          ctx.font = `700 ${fSize}px Sarabun, sans-serif`;
           ctx.textAlign = 'center';
           ctx.fillText(name, cw / 2, curY + fSize, cw - (padPx * 2));
         }
@@ -1349,7 +1339,7 @@
           const dSize = Math.round(dateSize * dpiScale * 0.33);
           ctx.font = `700 ${dSize}px Sarabun, sans-serif`;
           ctx.textAlign = 'left';
-          const lineH = dSize * 1.55; // เดิม 1.3 เพิ่มเป็น 1.55
+          const lineH = dSize * 1.55;
           let bottomY = ch - padPx;
           if (showExp) {
             ctx.fillText(`ควรใช้ก่อน : ${formatDateThai(exp, yearType)}`, padPx, bottomY, cw - (padPx * 2));
@@ -1372,6 +1362,56 @@
 
         return canvas.toDataURL('image/png');
       }
+
+      setLoading(true, action === 'share' ? 'กำลังเตรียมไฟล์สำหรับแชร์...' : 'กำลังสร้างไฟล์ PDF...');
+      setTimeout(async () => {
+        try {
+          if (!window.jspdf || !window.jspdf.jsPDF) {
+            throw new Error('โหลดไลบรารี jsPDF ไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ');
+          }
+          const cellImg = renderCellToDataURL();
+          const { jsPDF } = window.jspdf;
+          const pdf = new jsPDF({
+            unit: 'mm',
+            format: [totalRowW, h],
+            orientation: totalRowW >= h ? 'landscape' : 'portrait'
+          });
+
+          let printedCount = 0;
+          for (let r = 0; r < totalRows; r++) {
+            if (r > 0) pdf.addPage([totalRowW, h], totalRowW >= h ? 'landscape' : 'portrait');
+            for (let c = 0; c < cols; c++) {
+              if (printedCount < copies) {
+                const x = c * (w + gap);
+                pdf.addImage(cellImg, 'PNG', x, 0, w, h);
+                printedCount++;
+              }
+            }
+          }
+
+          const fileName = `TSC_Label_${code}_${totalRowW}x${h}mm.pdf`;
+          if (action === 'share' && navigator.canShare) {
+            const pdfBlob = pdf.output('blob');
+            const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+            if (navigator.canShare({ files: [pdfFile] })) {
+              await navigator.share({
+                title: 'ไฟล์สติ๊กเกอร์สำหรับพิมพ์',
+                text: `สติ๊กเกอร์สินค้า ${name} (${totalRowW}x${h} mm)`,
+                files: [pdfFile]
+              });
+              return;
+            }
+          }
+          pdf.save(fileName);
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            alert('สร้าง/แชร์ PDF ไม่สำเร็จ: ' + err.message);
+          }
+        } finally {
+          setLoading(false);
+        }
+      }, 50);
+    }
 
     // อัปเดตขนาด Preview อัตโนมัติเมื่อหมุนจอมือถือ
     window.addEventListener('resize', () => {
