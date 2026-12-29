@@ -1335,6 +1335,7 @@
           ctx.textAlign = 'center';
           ctx.fillText(code, cw / 2, curY + (dpiScale * 2.2));
           curY += dpiScale * 3.0;
+          curY += drawH + (dpiScale * 1.2); // เดิม 0.8 เพิ่มเป็น 1.2 ให้ห่างจากบาร์โค้ด
         }
 
         if (showName) {
@@ -1346,9 +1347,9 @@
 
         if (showMfg || showExp) {
           const dSize = Math.round(dateSize * dpiScale * 0.33);
-          ctx.font = `700 ${dSize}px Sarabun, sans-serif`; // เปลี่ยนเป็นตัวหนา 700
+          ctx.font = `700 ${dSize}px Sarabun, sans-serif`;
           ctx.textAlign = 'left';
-          const lineH = dSize * 1.3;
+          const lineH = dSize * 1.55; // เดิม 1.3 เพิ่มเป็น 1.55
           let bottomY = ch - padPx;
           if (showExp) {
             ctx.fillText(`ควรใช้ก่อน : ${formatDateThai(exp, yearType)}`, padPx, bottomY, cw - (padPx * 2));
