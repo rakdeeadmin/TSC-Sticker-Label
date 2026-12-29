@@ -1,0 +1,1382 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>TSC TA200 Label Designer</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://cdn.jsdelivr.net/npm/jsbarcode@3.11.6/dist/JsBarcode.all.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/qrcodejs@1.0.0/qrcode.min.js"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+  <link href="https://fonts.googleapis.com/css2?family=Sarabun:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    * { font-family: 'Sarabun', sans-serif; box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    .label-paper {
+      background: #ffffff;
+      box-shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.12), 0 0 0 1px #cbd5e1;
+      position: relative;
+      overflow: hidden;
+    }
+    .canvas-el {
+      position: absolute;
+      cursor: move;
+      user-select: none;
+      touch-action: none;
+      border: 1px dashed transparent;
+      padding: 1px;
+    }
+    .canvas-el:hover { border-color: #94a3b8; }
+    .canvas-el.selected { border: 1.5px solid #2563eb; background: rgba(37, 99, 235, 0.05); }
+
+    /* ปรับแถบเลื่อนให้ลากง่ายบนมือถือ */
+    input[type="range"] { height: 28px; }
+
+    /* Print Styles สำหรับ TSC TA200 (รองรับหลายดวงต่อแถว) */
+    #print-area { display: none; }
+    @media print {
+      body * { visibility: hidden; }
+      #print-area, #print-area * { visibility: visible; }
+      #print-area {
+        display: block !important;
+        position: absolute;
+        left: 0; top: 0;
+        margin: 0; padding: 0;
+      }
+      .print-row {
+        page-break-after: always;
+        display: flex;
+        flex-direction: row;
+        align-items: stretch;
+        justify-content: flex-start;
+        background: #fff;
+        margin: 0; padding: 0;
+        overflow: hidden;
+      }
+      .print-row:last-child { page-break-after: auto; }
+      .print-cell {
+        position: relative;
+        overflow: hidden;
+        flex-shrink: 0;
+        background: #fff;
+      }
+      @page { margin: 0; }
+    }
+  </style>
+  <style id="dynamic-page-style"></style>
+</head>
+<body class="bg-slate-100 text-slate-800 min-h-screen">
+
+  <!-- Hidden file input สำหรับเปิดไฟล์โปรเจกต์ (.json) -->
+  <input type="file" id="import-json-input" accept=".json,application/json" class="hidden" onchange="importProjectFile(event)">
+
+  <!-- Loading Overlay -->
+  <div id="loading" class="fixed inset-0 bg-slate-900/40 backdrop-blur-sm z-50 flex items-center justify-center p-4">
+    <div class="bg-white rounded-xl p-5 shadow-xl flex items-center gap-3 border border-slate-100">
+      <div class="w-5 h-5 border-[3px] border-blue-600 border-t-transparent rounded-full animate-spin"></div>
+      <span id="loading-text" class="font-medium text-sm text-slate-700">กำลังเชื่อมต่อ Google Sheets...</span>
+    </div>
+  </div>
+
+  <!-- ================= VIEW 0: HOME / MODE SELECTOR ================= -->
+  <div id="view-home" class="max-w-5xl mx-auto px-4 py-8 sm:py-12">
+    <div class="text-center mb-8 sm:mb-10">
+      <div class="inline-flex items-center gap-2 bg-blue-50 text-blue-700 border border-blue-100 px-3.5 py-1.5 rounded-full text-xs font-semibold mb-4">
+        <i data-lucide="printer" class="w-3.5 h-3.5"></i>
+        <span>TSC TA200 • Google Sheets Connected</span>
+      </div>
+      <h1 class="text-2xl sm:text-4xl font-bold text-slate-900 tracking-tight">ระบบออกแบบและสั่งพิมพ์สติ๊กเกอร์</h1>
+      <p class="text-slate-500 mt-2 text-sm sm:text-base">เลือกโหมดการทำงาน เปิดไฟล์งานที่เพื่อนส่งมา หรือเปิดชุดรูปแบบที่บันทึกไว้</p>
+    </div>
+
+    <div class="grid sm:grid-cols-2 gap-4 sm:gap-6 mb-6 sm:mb-8">
+      <button onclick="openMode('quick')" class="text-left bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 hover:border-blue-500 hover:shadow-md transition group">
+        <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-blue-50 text-blue-600 flex items-center justify-center mb-3.5 group-hover:scale-105 group-hover:bg-blue-600 group-hover:text-white transition">
+          <i data-lucide="barcode" class="w-6 h-6"></i>
+        </div>
+        <h2 class="text-lg sm:text-xl font-bold text-slate-900 mb-1.5">โหมด 1: สติ๊กเกอร์สินค้าด่วน</h2>
+        <p class="text-slate-500 text-xs sm:text-sm leading-relaxed">ดึงบาร์โค้ดจากรหัสสินค้าอัตโนมัติ รองรับม้วน 1 / 2 / 3 / 4 ดวงต่อแถว คำนวณวันที่ผลิตและควรใช้ก่อนตามอายุสินค้า (เดือน)</p>
+      </button>
+
+      <button onclick="openMode('freeform')" class="text-left bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200 hover:border-indigo-500 hover:shadow-md transition group">
+        <div class="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-indigo-50 text-indigo-600 flex items-center justify-center mb-3.5 group-hover:scale-105 group-hover:bg-indigo-600 group-hover:text-white transition">
+          <i data-lucide="layout-template" class="w-6 h-6"></i>
+        </div>
+        <h2 class="text-lg sm:text-xl font-bold text-slate-900 mb-1.5">โหมด 2: ออกแบบอิสระ (Freeform)</h2>
+        <p class="text-slate-500 text-xs sm:text-sm leading-relaxed">ลากวางข้อความ บาร์โค้ด QR Code เส้นคั่น และกรอบสี่เหลี่ยมได้ตามใจชอบ รองรับทั้งคอมและมือถือ</p>
+      </button>
+    </div>
+
+    <!-- Import Project File Button -->
+    <div class="mb-6 sm:mb-8 flex justify-center">
+      <button onclick="triggerImportFile()" class="inline-flex items-center gap-2 bg-white hover:bg-slate-50 text-slate-700 border border-slate-300 px-5 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition">
+        <i data-lucide="folder-open" class="w-4 h-4 text-emerald-600"></i>
+        <span>เปิดไฟล์งานที่คนอื่นส่งมา (.json)</span>
+      </button>
+    </div>
+
+    <div class="bg-white rounded-2xl p-5 sm:p-6 shadow-sm border border-slate-200">
+      <div class="flex items-center justify-between mb-4">
+        <div class="flex items-center gap-2">
+          <i data-lucide="bookmark" class="w-5 h-5 text-amber-500"></i>
+          <h3 class="text-base sm:text-lg font-bold text-slate-800">ชุดรูปแบบที่บันทึกไว้ (Set Formats)</h3>
+        </div>
+        <span id="home-format-count" class="text-xs bg-slate-100 text-slate-600 px-2.5 py-1 rounded-full font-medium">0 รายการ</span>
+      </div>
+      <div id="home-formats-grid" class="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+        <div class="text-slate-400 text-sm col-span-full text-center py-8">ยังไม่มี Format ที่บันทึกไว้</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= TOP BAR (Responsive บนมือถือ) ================= -->
+  <div id="app-topbar" class="hidden bg-white border-b border-slate-200 sticky top-0 z-30 shadow-sm">
+    <div class="max-w-7xl mx-auto px-3 sm:px-4 py-2 flex flex-wrap items-center justify-between gap-2">
+      <div class="flex items-center gap-2">
+        <button onclick="openMode('home')" class="inline-flex items-center gap-1 text-xs sm:text-sm font-medium text-slate-600 hover:text-slate-900 bg-slate-100 hover:bg-slate-200 px-2.5 py-1.5 rounded-lg transition">
+          <i data-lucide="arrow-left" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">หน้าเลือกโหมด</span>
+        </button>
+        <div class="flex items-center gap-1.5 text-xs sm:text-sm text-slate-800 font-bold" id="topbar-title"></div>
+      </div>
+      <div class="flex flex-wrap items-center gap-1.5 sm:gap-2">
+        <select id="topbar-format-select" onchange="loadFormatById(this.value)" class="text-xs sm:text-sm border border-slate-300 rounded-lg px-2 py-1.5 bg-white max-w-[130px] sm:max-w-[160px] focus:outline-none focus:ring-2 focus:ring-blue-500/30">
+          <option value="">-- เปิด Format --</option>
+        </select>
+        <button onclick="triggerImportFile()" title="เปิดไฟล์โปรเจกต์ (.json)" class="inline-flex items-center gap-1 text-xs sm:text-sm font-medium bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-lg transition">
+          <i data-lucide="folder-open" class="w-4 h-4"></i>
+          <span class="hidden lg:inline">เปิดไฟล์</span>
+        </button>
+        <button onclick="exportProjectFile()" title="บันทึกเป็นไฟล์ส่งต่อให้คนอื่นแก้ไข/พิมพ์ได้" class="inline-flex items-center gap-1 text-xs sm:text-sm font-medium bg-slate-700 hover:bg-slate-800 text-white px-2.5 py-1.5 rounded-lg transition">
+          <i data-lucide="file-json" class="w-4 h-4"></i>
+          <span class="hidden md:inline">ส่งออกไฟล์</span>
+        </button>
+        <button onclick="openSaveFormatModal()" class="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold bg-amber-400 hover:bg-amber-500 text-slate-900 px-2.5 py-1.5 rounded-lg transition">
+          <i data-lucide="save" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">บันทึก Format</span>
+        </button>
+        <button onclick="shareOrDownloadPDF('share')" class="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold bg-teal-600 hover:bg-teal-700 text-white px-2.5 py-1.5 rounded-lg transition">
+          <i data-lucide="share-2" class="w-4 h-4"></i>
+          <span class="hidden sm:inline">แชร์ PDF</span>
+        </button>
+        <button onclick="shareOrDownloadPDF('download')" class="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold bg-emerald-600 hover:bg-emerald-700 text-white px-2.5 sm:px-3 py-1.5 rounded-lg transition">
+          <i data-lucide="file-down" class="w-4 h-4"></i>
+          <span>PDF</span>
+        </button>
+        <button onclick="printLabels()" class="inline-flex items-center gap-1 text-xs sm:text-sm font-semibold bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 rounded-lg transition">
+          <i data-lucide="printer" class="w-4 h-4"></i>
+          <span>พิมพ์</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= VIEW 1: QUICK PRODUCT LABEL ================= -->
+  <div id="view-quick" class="hidden max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6">
+    <div class="grid lg:grid-cols-12 gap-4 sm:gap-6">
+      <!-- Preview อยู่บนสุดบนมือถือเพื่อให้ปรับแล้วเห็นผลทันที -->
+      <div class="order-1 lg:order-2 lg:col-span-7 flex flex-col items-center justify-center bg-slate-200/70 rounded-2xl p-4 sm:p-6 min-h-[220px] sm:min-h-[420px] border border-slate-200 overflow-x-auto">
+        <div class="flex items-center gap-1.5 text-xs text-slate-500 mb-3 font-medium">
+          <i data-lucide="eye" class="w-3.5 h-3.5"></i>
+          <span>ตัวอย่างทั้งแถว (Preview)</span>
+        </div>
+        <div id="q-preview-row" class="flex flex-row items-stretch justify-center p-2 bg-slate-300/60 rounded-lg border border-dashed border-slate-400"></div>
+        <div id="q-size-badge" class="mt-3 sm:mt-4 text-xs bg-white px-3.5 py-1.5 rounded-full text-slate-600 shadow-sm border border-slate-200 font-medium text-center">
+          32 x 20 mm • 3 ดวง/แถว
+        </div>
+      </div>
+
+      <!-- Left Controls -->
+      <div class="order-2 lg:order-1 lg:col-span-5 space-y-4">
+        <!-- Size, Columns, Gap & Copies -->
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <div class="flex items-center gap-2 font-bold text-sm text-slate-700 mb-3">
+            <i data-lucide="maximize-2" class="w-4 h-4 text-slate-500"></i>
+            <span>ขนาดสติ๊กเกอร์ & รูปแบบม้วน</span>
+          </div>
+          <div class="grid grid-cols-6 gap-2">
+            <select id="q-size-preset" onchange="applySizePreset('q')" class="col-span-6 text-sm border border-slate-300 rounded-lg px-2.5 py-2 bg-white">
+              <option value="32x20" selected>32 x 20 mm (3 ดวง/แถว ยอดนิยม)</option>
+              <option value="32x25">32 x 25 mm (3 ดวง/แถว)</option>
+              <option value="40x30">40 x 30 mm (2 ดวง/แถว)</option>
+              <option value="50x30">50 x 30 mm (1-2 ดวง/แถว)</option>
+              <option value="50x25">50 x 25 mm</option>
+              <option value="60x40">60 x 40 mm</option>
+              <option value="80x50">80 x 50 mm</option>
+              <option value="100x75">100 x 75 mm</option>
+              <option value="100x150">100 x 150 mm (ใบปะหน้า)</option>
+              <option value="custom">กำหนดเอง (Custom)</option>
+            </select>
+            <div class="col-span-2">
+              <label class="text-xs text-slate-500">กว้าง/ดวง (mm)</label>
+              <input type="number" id="q-width" value="32" min="15" max="110" oninput="renderQuickPreview()" class="w-full text-sm border border-slate-300 rounded-lg px-2 py-1.5">
+            </div>
+            <div class="col-span-2">
+              <label class="text-xs text-slate-500">สูง/ดวง (mm)</label>
+              <input type="number" id="q-height" value="20" min="10" max="180" oninput="renderQuickPreview()" class="w-full text-sm border border-slate-300 rounded-lg px-2 py-1.5">
+            </div>
+            <div class="col-span-2">
+              <label class="text-xs text-slate-500">จำนวนพิมพ์ (ดวง)</label>
+              <input type="number" id="q-copies" value="3" min="1" max="500" class="w-full text-sm border border-slate-300 rounded-lg px-2 py-1.5 font-bold text-blue-600">
+            </div>
+            <div class="col-span-3 pt-1">
+              <label class="text-xs text-slate-600 font-medium">จำนวนดวงต่อแถว</label>
+              <select id="q-cols" onchange="renderQuickPreview()" class="w-full text-sm border border-blue-300 bg-blue-50/40 rounded-lg px-2 py-1.5 font-semibold text-blue-900">
+                <option value="1">1 ดวงต่อแถว</option>
+                <option value="2">2 ดวงต่อแถว</option>
+                <option value="3" selected>3 ดวงต่อแถว</option>
+                <option value="4">4 ดวงต่อแถว</option>
+              </select>
+            </div>
+            <div class="col-span-3 pt-1">
+              <label class="text-xs text-slate-600 font-medium">ช่องว่าง (Gap mm)</label>
+              <input type="number" id="q-gap" value="2" min="0" max="10" step="0.5" oninput="renderQuickPreview()" class="w-full text-sm border border-slate-300 rounded-lg px-2 py-1.5">
+            </div>
+          </div>
+        </div>
+
+        <!-- Product Selection -->
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <div class="flex items-center justify-between mb-3">
+            <div class="flex items-center gap-2 font-bold text-sm text-slate-700">
+              <i data-lucide="package" class="w-4 h-4 text-slate-500"></i>
+              <span>ข้อมูลสินค้า</span>
+            </div>
+            <button onclick="openProductModal()" class="inline-flex items-center gap-1 text-xs bg-slate-100 hover:bg-slate-200 text-slate-700 px-2.5 py-1.5 rounded-md font-medium transition">
+              <i data-lucide="settings-2" class="w-3.5 h-3.5"></i>
+              <span>จัดการคลัง</span>
+            </button>
+          </div>
+          <label class="text-xs text-slate-500">พิมพ์ค้นหาหรือเลือกรหัสสินค้า (Product Code)</label>
+          <input type="text" id="q-product-select" list="product-code-list" placeholder="พิมพ์รหัสสินค้า เช่น P-001..." oninput="selectProductFromDropdown()" onchange="selectProductFromDropdown()" class="w-full text-sm border border-slate-300 rounded-lg px-2.5 py-2 mb-2.5 bg-white focus:outline-none focus:ring-2 focus:ring-blue-500/30">
+          <datalist id="product-code-list"></datalist>
+          <div class="grid grid-cols-2 gap-2">
+            <div>
+              <label class="text-xs text-slate-500">รหัสสินค้า / บาร์โค้ด</label>
+              <input type="text" id="q-code" oninput="renderQuickPreview()" class="w-full text-sm border border-slate-300 rounded-lg px-2.5 py-1.5 font-mono">
+            </div>
+            <div>
+              <label class="text-xs text-slate-500">อายุสินค้า (เดือน)</label>
+              <input type="number" id="q-shelf-life" value="12" min="0" oninput="renderQuickPreview()" class="w-full text-sm border border-slate-300 rounded-lg px-2.5 py-1.5">
+            </div>
+            <div class="col-span-2">
+              <label class="text-xs text-slate-500">ชื่อสินค้า</label>
+              <input type="text" id="q-name" oninput="renderQuickPreview()" class="w-full text-sm border border-slate-300 rounded-lg px-2.5 py-1.5">
+            </div>
+          </div>
+        </div>
+
+        <!-- Fields, Sliders & Dates -->
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200 space-y-3">
+          <div class="flex items-center gap-2 font-bold text-sm text-slate-700">
+            <i data-lucide="sliders-horizontal" class="w-4 h-4 text-slate-500"></i>
+            <span>ข้อมูลที่ต้องการแสดง & ปรับขนาดเอง</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2.5 text-sm">
+            <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="q-show-barcode" checked onchange="renderQuickPreview()" class="w-4 h-4 accent-blue-600"> บาร์โค้ด</label>
+            <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="q-show-code" checked onchange="renderQuickPreview()" class="w-4 h-4 accent-blue-600"> ตัวเลขรหัส</label>
+            <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="q-show-name" checked onchange="renderQuickPreview()" class="w-4 h-4 accent-blue-600"> ชื่อสินค้า</label>
+            <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="q-show-mfg" checked onchange="renderQuickPreview()" class="w-4 h-4 accent-blue-600"> วันที่ผลิต</label>
+            <label class="flex items-center gap-2 cursor-pointer"><input type="checkbox" id="q-show-exp" checked onchange="renderQuickPreview()" class="w-4 h-4 accent-blue-600"> ควรใช้ก่อน</label>
+          </div>
+
+          <div class="pt-3 border-t border-slate-100 space-y-2 text-xs">
+            <div>
+              <div class="flex justify-between text-slate-600">
+                <span>ความสูงบาร์โค้ด</span>
+                <span id="val-bc-height" class="font-semibold text-blue-600">22</span>
+              </div>
+              <input type="range" id="q-bc-height" min="14" max="70" value="22" oninput="renderQuickPreview()" class="w-full accent-blue-600 cursor-pointer">
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-600">
+                <span>ขนาดชื่อสินค้า (px)</span>
+                <span id="val-name-size" class="font-semibold text-blue-600">8.5</span>
+              </div>
+              <input type="range" id="q-name-size" min="6" max="18" step="0.5" value="8.5" oninput="renderQuickPreview()" class="w-full accent-blue-600 cursor-pointer">
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-600">
+                <span>ขนาดวันที่ (px)</span>
+                <span id="val-date-size" class="font-semibold text-blue-600">7.5</span>
+              </div>
+              <input type="range" id="q-date-size" min="6" max="14" step="0.5" value="7.5" oninput="renderQuickPreview()" class="w-full accent-blue-600 cursor-pointer">
+            </div>
+            <div>
+              <div class="flex justify-between text-slate-600">
+                <span>ระยะขอบ (mm)</span>
+                <span id="val-pad-mm" class="font-semibold text-blue-600">1.5</span>
+              </div>
+              <input type="range" id="q-pad-mm" min="0.5" max="8" step="0.5" value="1.5" oninput="renderQuickPreview()" class="w-full accent-blue-600 cursor-pointer">
+            </div>
+          </div>
+
+          <div class="pt-3 border-t border-slate-100 grid grid-cols-2 gap-2 text-sm">
+            <div>
+              <label class="text-xs text-slate-500 block mb-1">ปรับวันที่ผลิต (วัน)</label>
+              <div class="flex items-center gap-1">
+                <select id="q-mfg-dir" onchange="renderQuickPreview()" class="border border-slate-300 rounded-md px-1.5 py-1.5 text-xs bg-white">
+                  <option value="0">วันนี้</option>
+                  <option value="1">ล่วงหน้า</option>
+                  <option value="-1">ย้อนหลัง</option>
+                </select>
+                <input type="number" id="q-mfg-offset" value="0" min="0" oninput="renderQuickPreview()" class="w-16 border border-slate-300 rounded-md px-2 py-1.5 text-xs">
+              </div>
+            </div>
+            <div>
+              <label class="text-xs text-slate-500 block mb-1">รูปแบบปี / ชนิดบาร์โค้ด</label>
+              <div class="flex gap-1">
+                <select id="q-year-type" onchange="renderQuickPreview()" class="border border-slate-300 rounded-md px-1.5 py-1.5 text-xs bg-white">
+                  <option value="BE">พ.ศ.</option>
+                  <option value="AD">ค.ศ.</option>
+                </select>
+                <select id="q-bc-type" onchange="renderQuickPreview()" class="border border-slate-300 rounded-md px-1.5 py-1.5 text-xs bg-white">
+                  <option value="CODE128">CODE128</option>
+                  <option value="EAN13">EAN13</option>
+                </select>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= VIEW 2: FREEFORM DESIGNER ================= -->
+  <div id="view-freeform" class="hidden max-w-7xl mx-auto px-3 sm:px-4 py-4 sm:py-6">
+    <div class="grid lg:grid-cols-12 gap-4 sm:gap-5">
+      <!-- Center Canvas อยู่บนสุดบนมือถือ -->
+      <div class="order-1 lg:order-2 lg:col-span-6 flex flex-col items-center justify-center bg-slate-200/70 rounded-2xl p-4 sm:p-6 min-h-[260px] sm:min-h-[450px] border border-slate-200 overflow-x-auto">
+        <div class="flex items-center gap-1.5 text-xs text-slate-500 mb-3 text-center">
+          <i data-lucide="move" class="w-3.5 h-3.5 shrink-0"></i>
+          <span>แตะเลือกและลากวางตำแหน่งบนสติ๊กเกอร์ได้ทั้งเมาส์และนิ้ว</span>
+        </div>
+        <div id="f-canvas" class="label-paper" onclick="selectFreeEl(null, event)"></div>
+      </div>
+
+      <!-- Left Toolbar -->
+      <div class="order-2 lg:order-1 lg:col-span-3 space-y-4">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <div class="flex items-center gap-2 font-bold text-sm text-slate-700 mb-2.5">
+            <i data-lucide="maximize-2" class="w-4 h-4 text-slate-500"></i>
+            <span>ขนาด & รูปแบบม้วน</span>
+          </div>
+          <select id="f-size-preset" onchange="applySizePreset('f')" class="w-full text-sm border border-slate-300 rounded-lg px-2 py-1.5 mb-2 bg-white">
+            <option value="40x30">40 x 30 mm</option>
+            <option value="50x30">50 x 30 mm</option>
+            <option value="60x40" selected>60 x 40 mm</option>
+            <option value="80x50">80 x 50 mm</option>
+            <option value="100x75">100 x 75 mm</option>
+            <option value="100x150">100 x 150 mm</option>
+            <option value="custom">กำหนดเอง</option>
+          </select>
+          <div class="grid grid-cols-3 gap-1.5 text-xs mb-2">
+            <div><label class="text-slate-500">กว้าง</label><input type="number" id="f-width" value="60" oninput="renderFreeformCanvas()" class="w-full border border-slate-300 rounded px-1.5 py-1.5"></div>
+            <div><label class="text-slate-500">สูง</label><input type="number" id="f-height" value="40" oninput="renderFreeformCanvas()" class="w-full border border-slate-300 rounded px-1.5 py-1.5"></div>
+            <div><label class="text-slate-500">ดวง</label><input type="number" id="f-copies" value="1" min="1" class="w-full border border-slate-300 rounded px-1.5 py-1.5 font-bold text-blue-600"></div>
+          </div>
+          <div class="grid grid-cols-2 gap-1.5 text-xs pt-2 border-t border-slate-100">
+            <div>
+              <label class="text-slate-600 font-medium">ดวง/แถว</label>
+              <select id="f-cols" onchange="renderFreeformCanvas()" class="w-full border border-blue-300 bg-blue-50/40 rounded px-1.5 py-1.5 font-semibold">
+                <option value="1" selected>1 ดวง</option>
+                <option value="2">2 ดวง</option>
+                <option value="3">3 ดวง</option>
+                <option value="4">4 ดวง</option>
+              </select>
+            </div>
+            <div>
+              <label class="text-slate-600 font-medium">ช่องว่าง (mm)</label>
+              <input type="number" id="f-gap" value="2" min="0" max="10" step="0.5" oninput="renderFreeformCanvas()" class="w-full border border-slate-300 rounded px-1.5 py-1.5">
+            </div>
+          </div>
+        </div>
+
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <div class="flex items-center gap-2 font-bold text-sm text-slate-700 mb-2.5">
+            <i data-lucide="plus-circle" class="w-4 h-4 text-slate-500"></i>
+            <span>เพิ่มองค์ประกอบ</span>
+          </div>
+          <div class="grid grid-cols-2 gap-2 text-xs font-medium">
+            <button onclick="addFreeEl('text')" class="flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 rounded-lg transition">
+              <i data-lucide="type" class="w-3.5 h-3.5"></i><span>ข้อความ</span>
+            </button>
+            <button onclick="addFreeEl('barcode')" class="flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 rounded-lg transition">
+              <i data-lucide="barcode" class="w-3.5 h-3.5"></i><span>บาร์โค้ด</span>
+            </button>
+            <button onclick="addFreeEl('qr')" class="flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 rounded-lg transition">
+              <i data-lucide="qr-code" class="w-3.5 h-3.5"></i><span>QR Code</span>
+            </button>
+            <button onclick="addFreeEl('line')" class="flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 rounded-lg transition">
+              <i data-lucide="minus" class="w-3.5 h-3.5"></i><span>เส้นคั่น</span>
+            </button>
+            <button onclick="addFreeEl('box')" class="col-span-2 flex items-center justify-center gap-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 py-2.5 rounded-lg transition">
+              <i data-lucide="square" class="w-3.5 h-3.5"></i><span>กรอบสี่เหลี่ยม</span>
+            </button>
+          </div>
+          <div class="mt-3 pt-3 border-t border-slate-100">
+            <div class="text-xs text-slate-500 mb-1.5">เทมเพลตตัวอย่าง:</div>
+            <div class="flex gap-1.5">
+              <button onclick="loadFreeTemplate('price')" class="flex-1 text-xs font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100 py-2 rounded-lg transition">ป้ายราคา</button>
+              <button onclick="loadFreeTemplate('shipping')" class="flex-1 text-xs font-medium bg-indigo-50 text-indigo-700 hover:bg-indigo-100 py-2 rounded-lg transition">ป้ายกล่อง</button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Right Properties -->
+      <div class="order-3 lg:col-span-3">
+        <div class="bg-white p-4 rounded-xl shadow-sm border border-slate-200">
+          <div class="flex items-center gap-2 font-bold text-sm text-slate-700 mb-3">
+            <i data-lucide="sliders" class="w-4 h-4 text-slate-500"></i>
+            <span>ปรับคุณสมบัติ</span>
+          </div>
+          <div id="f-props-panel" class="text-xs text-slate-400 text-center py-6">
+            คลิกเลือกชิ้นส่วนบนสติ๊กเกอร์เพื่อแก้ไข
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= PRINT AREA ================= -->
+  <div id="print-area"></div>
+
+  <!-- ================= MODAL: MANAGE PRODUCTS ================= -->
+  <div id="modal-products" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] z-40 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-lg w-full p-5 shadow-xl max-h-[85vh] flex flex-col">
+      <div class="flex justify-between items-center mb-3">
+        <div class="flex items-center gap-2 font-bold text-lg text-slate-900">
+          <i data-lucide="package" class="w-5 h-5 text-blue-600"></i>
+          <span>จัดการคลังสินค้า</span>
+        </div>
+        <button onclick="document.getElementById('modal-products').classList.add('hidden')" class="text-slate-400 hover:text-slate-700 p-1 rounded-lg hover:bg-slate-100">
+          <i data-lucide="x" class="w-5 h-5"></i>
+        </button>
+      </div>
+      <div class="grid grid-cols-12 gap-2 mb-4 bg-slate-50 p-3 rounded-xl border border-slate-200">
+        <input type="text" id="mp-code" placeholder="รหัสสินค้า/บาร์โค้ด" class="col-span-5 text-xs border border-slate-300 rounded-md px-2 py-2 bg-white">
+        <input type="text" id="mp-name" placeholder="ชื่อสินค้า" class="col-span-5 text-xs border border-slate-300 rounded-md px-2 py-2 bg-white">
+        <input type="number" id="mp-days" placeholder="เดือน" value="12" min="0" class="col-span-2 text-xs border border-slate-300 rounded-md px-2 py-2 bg-white">
+        <button onclick="submitNewProduct()" class="col-span-12 inline-flex items-center justify-center gap-1.5 bg-blue-600 text-white text-xs font-semibold py-2.5 rounded-lg hover:bg-blue-700 transition">
+          <i data-lucide="plus" class="w-3.5 h-3.5"></i>
+          <span>บันทึกสินค้าลง Sheet</span>
+        </button>
+      </div>
+      <div class="overflow-y-auto flex-1">
+        <table class="w-full text-xs text-left">
+          <thead class="bg-slate-100 text-slate-600">
+            <tr>
+              <th class="p-2 rounded-tl-lg">รหัส</th>
+              <th class="p-2">ชื่อสินค้า</th>
+              <th class="p-2">อายุ(เดือน)</th>
+              <th class="p-2 text-right rounded-tr-lg">ลบ</th>
+            </tr>
+          </thead>
+          <tbody id="mp-list" class="divide-y divide-slate-100"></tbody>
+        </table>
+      </div>
+    </div>
+  </div>
+
+  <!-- ================= MODAL: SAVE FORMAT ================= -->
+  <div id="modal-save-format" class="hidden fixed inset-0 bg-slate-900/50 backdrop-blur-[1px] z-40 flex items-center justify-center p-4">
+    <div class="bg-white rounded-2xl max-w-sm w-full p-5 shadow-xl">
+      <div class="flex items-center gap-2 font-bold text-lg text-slate-900 mb-1.5">
+        <i data-lucide="bookmark-plus" class="w-5 h-5 text-amber-500"></i>
+        <span>บันทึกชุดรูปแบบ</span>
+      </div>
+      <p class="text-xs text-slate-500 mb-3">ตั้งชื่อรูปแบบเพื่อเรียกใช้ซ้ำได้จากหน้าแรก (บันทึกลง Google Sheets)</p>
+      <input type="text" id="fmt-name-input" placeholder="เช่น สติ๊กเกอร์น้ำดื่ม 3 ดวง/แถว" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm mb-4 focus:outline-none focus:ring-2 focus:ring-amber-400">
+      <div class="flex justify-end gap-2">
+        <button onclick="document.getElementById('modal-save-format').classList.add('hidden')" class="px-4 py-2 text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 rounded-lg transition">ยกเลิก</button>
+        <button onclick="confirmSaveFormat()" class="px-4 py-2 text-sm font-semibold bg-amber-400 hover:bg-amber-500 text-slate-900 rounded-lg transition">บันทึก</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const MM_TO_PX = 3.78;
+    let currentMode = 'home';
+    let products = [];
+    let formats = [];
+    let freeElements = [];
+    let selectedElId = null;
+
+    function refreshIcons() {
+      if (window.lucide && typeof lucide.createIcons === 'function') {
+        lucide.createIcons();
+      }
+    }
+
+    function setLoading(show, text = 'กำลังเชื่อมต่อ Google Sheets...') {
+      const txtEl = document.getElementById('loading-text');
+      const loadEl = document.getElementById('loading');
+      if (txtEl) txtEl.textContent = text;
+      if (loadEl) loadEl.classList.toggle('hidden', !show);
+    }
+
+    window.onload = function() {
+      refreshIcons();
+      google.script.run.withSuccessHandler(function(data) {
+        products = data.products || [];
+        formats = data.formats || [];
+        refreshAllUI();
+        if (products.length > 0) {
+          const selEl = document.getElementById('q-product-select');
+          if (selEl) selEl.value = products[0].productCode || products[0].code;
+          selectProductFromDropdown();
+        }
+        setLoading(false);
+      }).withFailureHandler(function(err) {
+        alert('โหลดข้อมูลไม่สำเร็จ: ' + err.message);
+        setLoading(false);
+      }).getInitialData();
+    };
+
+    function openMode(mode) {
+      currentMode = mode;
+      document.getElementById('view-home').classList.toggle('hidden', mode !== 'home');
+      document.getElementById('app-topbar').classList.toggle('hidden', mode === 'home');
+      document.getElementById('view-quick').classList.toggle('hidden', mode !== 'quick');
+      document.getElementById('view-freeform').classList.toggle('hidden', mode !== 'freeform');
+
+      if (mode === 'quick') {
+        document.getElementById('topbar-title').innerHTML = '<i data-lucide="barcode" class="w-4 h-4 text-blue-600"></i><span class="hidden sm:inline">สินค้าด่วน</span>';
+        renderQuickPreview();
+      } else if (mode === 'freeform') {
+        document.getElementById('topbar-title').innerHTML = '<i data-lucide="layout-template" class="w-4 h-4 text-indigo-600"></i><span class="hidden sm:inline">ออกแบบอิสระ</span>';
+        if (freeElements.length === 0) loadFreeTemplate('price');
+        else renderFreeformCanvas();
+      }
+      refreshFormatDropdowns();
+      refreshIcons();
+    }
+
+    function refreshAllUI() {
+      const dl = document.getElementById('product-code-list');
+      if (dl) {
+        dl.innerHTML = products.map(p => {
+          const displayCode = p.productCode || p.code;
+          return `<option value="${displayCode}"></option>`;
+        }).join('');
+      }
+
+      const mpList = document.getElementById('mp-list');
+      if (mpList) {
+        mpList.innerHTML = products.map(p => `
+          <tr>
+            <td class="p-2 font-mono">${p.code}</td>
+            <td class="p-2">${p.name}</td>
+            <td class="p-2">${p.shelfLifeDays}</td>
+            <td class="p-2 text-right">
+              <button onclick="removeProduct('${p.code}')" class="text-red-500 hover:bg-red-50 p-1 rounded inline-flex items-center">
+                <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+              </button>
+            </td>
+          </tr>
+        `).join('');
+      }
+
+      refreshFormatDropdowns();
+      renderHomeFormats();
+      refreshIcons();
+    }
+
+    function refreshFormatDropdowns() {
+      const sel = document.getElementById('topbar-format-select');
+      if (sel) {
+        sel.innerHTML = '<option value="">-- เปิด Format --</option>' +
+          formats.map(f => `<option value="${f.id}">${f.name} (${f.width}x${f.height})</option>`).join('');
+      }
+    }
+
+    function renderHomeFormats() {
+      document.getElementById('home-format-count').textContent = `${formats.length} รายการ`;
+      const grid = document.getElementById('home-formats-grid');
+      if (formats.length === 0) {
+        grid.innerHTML = '<div class="text-slate-400 text-sm col-span-full text-center py-8">ยังไม่มี Format ที่บันทึกไว้</div>';
+        return;
+      }
+      grid.innerHTML = formats.map(f => {
+        const colsText = f.config && f.config.cols ? `${f.config.cols} ดวง/แถว` : '1 ดวง/แถว';
+        return `
+        <div class="border border-slate-200 rounded-xl p-4 hover:border-amber-400 transition bg-slate-50/50 flex flex-col justify-between">
+          <div>
+            <div class="flex items-center justify-between mb-1.5">
+              <span class="text-xs font-semibold px-2 py-0.5 rounded-full ${f.mode === 'quick' ? 'bg-blue-100 text-blue-700' : 'bg-indigo-100 text-indigo-700'}">
+                ${f.mode === 'quick' ? 'สินค้าด่วน' : 'Freeform'}
+              </span>
+              <span class="text-xs text-slate-500 font-medium">${f.width}×${f.height} mm • ${colsText}</span>
+            </div>
+            <div class="font-bold text-slate-800">${f.name}</div>
+          </div>
+          <div class="flex gap-2 mt-3 pt-2.5 border-t border-slate-200">
+            <button onclick="loadFormatById('${f.id}')" class="flex-1 text-xs font-semibold bg-white border border-slate-300 hover:bg-amber-50 py-2 rounded-lg transition">เปิดใช้งาน</button>
+            <button onclick="removeFormat('${f.id}')" class="text-xs text-red-500 hover:bg-red-50 px-2.5 py-2 rounded-lg inline-flex items-center justify-center transition">
+              <i data-lucide="trash-2" class="w-3.5 h-3.5"></i>
+            </button>
+          </div>
+        </div>
+      `}).join('');
+    }
+
+    // ================= EXPORT / IMPORT PROJECT FILE (.json) =================
+    function exportProjectFile() {
+      let projectData = { app: 'TSC_TA200_Label', version: 1, mode: currentMode, exportedAt: new Date().toISOString() };
+      if (currentMode === 'quick') {
+        projectData.quick = {
+          width: document.getElementById('q-width').value,
+          height: document.getElementById('q-height').value,
+          cols: document.getElementById('q-cols').value,
+          gap: document.getElementById('q-gap').value,
+          copies: document.getElementById('q-copies').value,
+          code: document.getElementById('q-code').value,
+          name: document.getElementById('q-name').value,
+          shelfLife: document.getElementById('q-shelf-life').value,
+          showBarcode: document.getElementById('q-show-barcode').checked,
+          showCode: document.getElementById('q-show-code').checked,
+          showName: document.getElementById('q-show-name').checked,
+          showMfg: document.getElementById('q-show-mfg').checked,
+          showExp: document.getElementById('q-show-exp').checked,
+          bcHeight: document.getElementById('q-bc-height').value,
+          nameSize: document.getElementById('q-name-size').value,
+          dateSize: document.getElementById('q-date-size').value,
+          padMm: document.getElementById('q-pad-mm').value,
+          mfgDir: document.getElementById('q-mfg-dir').value,
+          mfgOffset: document.getElementById('q-mfg-offset').value,
+          yearType: document.getElementById('q-year-type').value,
+          bcType: document.getElementById('q-bc-type').value
+        };
+      } else {
+        projectData.freeform = {
+          width: document.getElementById('f-width').value,
+          height: document.getElementById('f-height').value,
+          cols: document.getElementById('f-cols').value,
+          gap: document.getElementById('f-gap').value,
+          copies: document.getElementById('f-copies').value,
+          elements: freeElements
+        };
+      }
+
+      const codeName = currentMode === 'quick' ? (document.getElementById('q-code').value || 'label') : 'freeform';
+      const blob = new Blob([JSON.stringify(projectData, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `LabelProject_${codeName}.json`;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      URL.revokeObjectURL(url);
+    }
+
+    function triggerImportFile() {
+      const inp = document.getElementById('import-json-input');
+      inp.value = '';
+      inp.click();
+    }
+
+    function importProjectFile(e) {
+      const file = e.target.files && e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = function(ev) {
+        try {
+          const data = JSON.parse(ev.target.result);
+          if (!data || data.app !== 'TSC_TA200_Label') {
+            throw new Error('ไฟล์นี้ไม่ใช่ไฟล์โปรเจกต์ของระบบสติ๊กเกอร์');
+          }
+          if (data.mode === 'quick' && data.quick) {
+            const q = data.quick;
+            openMode('quick');
+            document.getElementById('q-size-preset').value = 'custom';
+            if (q.width) document.getElementById('q-width').value = q.width;
+            if (q.height) document.getElementById('q-height').value = q.height;
+            if (q.cols) document.getElementById('q-cols').value = q.cols;
+            if (q.gap !== undefined) document.getElementById('q-gap').value = q.gap;
+            if (q.copies) document.getElementById('q-copies').value = q.copies;
+            if (q.code !== undefined) document.getElementById('q-code').value = q.code;
+            if (q.name !== undefined) document.getElementById('q-name').value = q.name;
+            if (q.shelfLife !== undefined) document.getElementById('q-shelf-life').value = q.shelfLife;
+            if (q.showBarcode !== undefined) document.getElementById('q-show-barcode').checked = q.showBarcode;
+            if (q.showCode !== undefined) document.getElementById('q-show-code').checked = q.showCode;
+            if (q.showName !== undefined) document.getElementById('q-show-name').checked = q.showName;
+            if (q.showMfg !== undefined) document.getElementById('q-show-mfg').checked = q.showMfg;
+            if (q.showExp !== undefined) document.getElementById('q-show-exp').checked = q.showExp;
+            if (q.bcHeight) document.getElementById('q-bc-height').value = q.bcHeight;
+            if (q.nameSize) document.getElementById('q-name-size').value = q.nameSize;
+            if (q.dateSize) document.getElementById('q-date-size').value = q.dateSize;
+            if (q.padMm) document.getElementById('q-pad-mm').value = q.padMm;
+            if (q.mfgDir) document.getElementById('q-mfg-dir').value = q.mfgDir;
+            if (q.mfgOffset !== undefined) document.getElementById('q-mfg-offset').value = q.mfgOffset;
+            if (q.yearType) document.getElementById('q-year-type').value = q.yearType;
+            if (q.bcType) document.getElementById('q-bc-type').value = q.bcType;
+            renderQuickPreview();
+          } else if (data.mode === 'freeform' && data.freeform) {
+            const f = data.freeform;
+            openMode('freeform');
+            document.getElementById('f-size-preset').value = 'custom';
+            if (f.width) document.getElementById('f-width').value = f.width;
+            if (f.height) document.getElementById('f-height').value = f.height;
+            if (f.cols) document.getElementById('f-cols').value = f.cols;
+            if (f.gap !== undefined) document.getElementById('f-gap').value = f.gap;
+            if (f.copies) document.getElementById('f-copies').value = f.copies;
+            freeElements = f.elements || [];
+            renderFreeformCanvas();
+          }
+          alert('เปิดไฟล์โปรเจกต์เรียบร้อยแล้ว!');
+        } catch (err) {
+          alert('เปิดไฟล์ไม่สำเร็จ: ' + err.message);
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    // ================= PRODUCT CRUD =================
+    function openProductModal() {
+      document.getElementById('modal-products').classList.remove('hidden');
+      refreshIcons();
+    }
+    function selectProductFromDropdown() {
+      const selEl = document.getElementById('q-product-select');
+      if (!selEl) return;
+      const val = selEl.value.trim();
+      const p = products.find(x => (x.productCode && x.productCode === val) || x.code === val);
+      if (p) {
+        const codeEl = document.getElementById('q-code');
+        const nameEl = document.getElementById('q-name');
+        const shelfEl = document.getElementById('q-shelf-life');
+        if (codeEl) codeEl.value = p.code;
+        if (nameEl) nameEl.value = p.name;
+        if (shelfEl) shelfEl.value = p.shelfLifeDays;
+        renderQuickPreview();
+      }
+    }
+    function submitNewProduct() {
+      const code = document.getElementById('mp-code').value.trim();
+      const name = document.getElementById('mp-name').value.trim();
+      const days = Number(document.getElementById('mp-days').value) || 0;
+      if (!code || !name) return alert('กรุณากรอกรหัสและชื่อสินค้า');
+      setLoading(true, 'กำลังบันทึกสินค้า...');
+      google.script.run.withSuccessHandler(function(updated) {
+        products = updated;
+        document.getElementById('mp-code').value = '';
+        document.getElementById('mp-name').value = '';
+        refreshAllUI();
+        setLoading(false);
+      }).saveProduct({ code, name, shelfLifeDays: days });
+    }
+    function removeProduct(code) {
+      if (!confirm('ต้องการลบสินค้านี้หรือไม่?')) return;
+      setLoading(true, 'กำลังลบสินค้า...');
+      google.script.run.withSuccessHandler(function(updated) {
+        products = updated;
+        refreshAllUI();
+        setLoading(false);
+      }).deleteProduct(code);
+    }
+
+    // ================= SIZE PRESETS =================
+    function applySizePreset(prefix) {
+      const val = document.getElementById(`${prefix}-size-preset`).value;
+      if (val !== 'custom') {
+        const [w, h] = val.split('x');
+        document.getElementById(`${prefix}-width`).value = w;
+        document.getElementById(`${prefix}-height`).value = h;
+      }
+      if (prefix === 'q') renderQuickPreview();
+      else renderFreeformCanvas();
+    }
+
+    // ================= FORMATS CRUD =================
+    function openSaveFormatModal() {
+      document.getElementById('fmt-name-input').value = '';
+      document.getElementById('modal-save-format').classList.remove('hidden');
+      refreshIcons();
+    }
+    function confirmSaveFormat() {
+      const name = document.getElementById('fmt-name-input').value.trim();
+      if (!name) return alert('กรุณาตั้งชื่อ Format');
+      let width, height, config;
+      if (currentMode === 'quick') {
+        width = Number(document.getElementById('q-width').value);
+        height = Number(document.getElementById('q-height').value);
+        config = {
+          cols: Number(document.getElementById('q-cols').value) || 1,
+          gap: Number(document.getElementById('q-gap').value) || 0,
+          showName: document.getElementById('q-show-name').checked,
+          showBarcode: document.getElementById('q-show-barcode').checked,
+          showCode: document.getElementById('q-show-code').checked,
+          showMfg: document.getElementById('q-show-mfg').checked,
+          showExp: document.getElementById('q-show-exp').checked,
+          mfgDir: document.getElementById('q-mfg-dir').value,
+          mfgOffset: document.getElementById('q-mfg-offset').value,
+          yearType: document.getElementById('q-year-type').value,
+          bcType: document.getElementById('q-bc-type').value,
+          bcHeight: document.getElementById('q-bc-height').value,
+          nameSize: document.getElementById('q-name-size').value,
+          dateSize: document.getElementById('q-date-size').value,
+          padMm: document.getElementById('q-pad-mm').value
+        };
+      } else {
+        width = Number(document.getElementById('f-width').value);
+        height = Number(document.getElementById('f-height').value);
+        config = {
+          cols: Number(document.getElementById('f-cols').value) || 1,
+          gap: Number(document.getElementById('f-gap').value) || 0,
+          elements: freeElements
+        };
+      }
+      document.getElementById('modal-save-format').classList.add('hidden');
+      setLoading(true, 'กำลังบันทึก Format...');
+      google.script.run.withSuccessHandler(function(updated) {
+        formats = updated;
+        refreshAllUI();
+        setLoading(false);
+      }).saveFormat({ name, mode: currentMode, width, height, config });
+    }
+    function loadFormatById(id) {
+      if (!id) return;
+      const f = formats.find(x => x.id === id);
+      if (!f) return;
+      openMode(f.mode);
+      const c = f.config || {};
+      if (f.mode === 'quick') {
+        document.getElementById('q-width').value = f.width;
+        document.getElementById('q-height').value = f.height;
+        document.getElementById('q-size-preset').value = 'custom';
+        if (c.cols) document.getElementById('q-cols').value = c.cols;
+        if (c.gap !== undefined) document.getElementById('q-gap').value = c.gap;
+        if (c.showName !== undefined) document.getElementById('q-show-name').checked = c.showName;
+        if (c.showBarcode !== undefined) document.getElementById('q-show-barcode').checked = c.showBarcode;
+        if (c.showCode !== undefined) document.getElementById('q-show-code').checked = c.showCode;
+        if (c.showMfg !== undefined) document.getElementById('q-show-mfg').checked = c.showMfg;
+        if (c.showExp !== undefined) document.getElementById('q-show-exp').checked = c.showExp;
+        if (c.mfgDir) document.getElementById('q-mfg-dir').value = c.mfgDir;
+        if (c.mfgOffset !== undefined) document.getElementById('q-mfg-offset').value = c.mfgOffset;
+        if (c.yearType) document.getElementById('q-year-type').value = c.yearType;
+        if (c.bcType) document.getElementById('q-bc-type').value = c.bcType;
+        if (c.bcHeight) document.getElementById('q-bc-height').value = c.bcHeight;
+        if (c.nameSize) document.getElementById('q-name-size').value = c.nameSize;
+        if (c.dateSize) document.getElementById('q-date-size').value = c.dateSize;
+        if (c.padMm) document.getElementById('q-pad-mm').value = c.padMm;
+        renderQuickPreview();
+      } else {
+        document.getElementById('f-width').value = f.width;
+        document.getElementById('f-height').value = f.height;
+        document.getElementById('f-size-preset').value = 'custom';
+        if (c.cols) document.getElementById('f-cols').value = c.cols;
+        if (c.gap !== undefined) document.getElementById('f-gap').value = c.gap;
+        freeElements = JSON.parse(JSON.stringify(c.elements || []));
+        renderFreeformCanvas();
+      }
+    }
+    function removeFormat(id) {
+      if (!confirm('ลบ Format นี้หรือไม่?')) return;
+      setLoading(true, 'กำลังลบ Format...');
+      google.script.run.withSuccessHandler(function(updated) {
+        formats = updated;
+        refreshAllUI();
+        setLoading(false);
+      }).deleteFormat(id);
+    }
+
+    // ================= MODE 1 RENDER =================
+    function formatDateThai(date, yearType) {
+      const d = String(date.getDate()).padStart(2, '0');
+      const m = String(date.getMonth() + 1).padStart(2, '0');
+      const y = yearType === 'BE' ? date.getFullYear() + 543 : date.getFullYear();
+      return `${d}/${m}/${y}`;
+    }
+
+    function buildQuickLabelHTML(scale = 1) {
+      const code = document.getElementById('q-code').value || '8851234567890';
+      const name = document.getElementById('q-name').value || 'ชื่อสินค้า';
+      const shelf = Number(document.getElementById('q-shelf-life').value) || 0;
+      const showName = document.getElementById('q-show-name').checked;
+      const showBc = document.getElementById('q-show-barcode').checked;
+      const showCode = document.getElementById('q-show-code').checked;
+      const showMfg = document.getElementById('q-show-mfg').checked;
+      const showExp = document.getElementById('q-show-exp').checked;
+      const dir = Number(document.getElementById('q-mfg-dir').value);
+      const offset = Number(document.getElementById('q-mfg-offset').value) || 0;
+      const yearType = document.getElementById('q-year-type').value;
+
+      const nameSize = Number(document.getElementById('q-name-size').value) || 8.5;
+      const dateSize = Number(document.getElementById('q-date-size').value) || 7.5;
+
+      const mfg = new Date();
+      mfg.setDate(mfg.getDate() + (dir * offset));
+      const exp = new Date(mfg.getTime());
+      exp.setMonth(exp.getMonth() + shelf);
+
+      let html = '';
+      if (showBc) {
+        html += `<div style="width:100%; display:flex; justify-content:center; align-items:center; flex-shrink:0; margin-bottom:${1.5*scale}px;">
+                   <svg class="bc-target" style="max-width:98%; height:auto; display:block;"></svg>
+                 </div>`;
+      }
+      if (showCode && !showBc) {
+        html += `<div style="font-size:${(dateSize * scale).toFixed(1)}px; font-family:monospace; font-weight:700; flex-shrink:0; margin-bottom:${1*scale}px;">${code}</div>`;
+      }
+      if (showName) {
+        html += `<div style="font-size:${(nameSize * scale).toFixed(1)}px; font-weight:600; line-height:1.45; width:100%; word-break:break-word; flex-shrink:0; margin-bottom:${1*scale}px;">${name}</div>`;
+      }
+      if (showMfg || showExp) {
+        html += `<div style="font-size:${(dateSize * scale).toFixed(1)}px; line-height:1.35; width:100%; text-align:left; flex-shrink:0;">`;
+        if (showMfg) html += `<div>วันที่ผลิต : ${formatDateThai(mfg, yearType)}</div>`;
+        if (showExp) html += `<div>ควรใช้ก่อน : ${formatDateThai(exp, yearType)}</div>`;
+        html += `</div>`;
+      }
+      return html;
+    }
+
+    function renderQuickPreview() {
+      const w = Number(document.getElementById('q-width').value) || 32;
+      const h = Number(document.getElementById('q-height').value) || 20;
+      const cols = Number(document.getElementById('q-cols').value) || 1;
+      const gap = Number(document.getElementById('q-gap').value) || 0;
+      const bcH = Number(document.getElementById('q-bc-height').value) || 22;
+      const nameSize = Number(document.getElementById('q-name-size').value) || 8.5;
+      const dateSize = Number(document.getElementById('q-date-size').value) || 7.5;
+      const padMm = Number(document.getElementById('q-pad-mm').value) || 1.5;
+
+      document.getElementById('val-bc-height').textContent = bcH;
+      document.getElementById('val-name-size').textContent = nameSize;
+      document.getElementById('val-date-size').textContent = dateSize;
+      document.getElementById('val-pad-mm').textContent = padMm;
+
+      const totalRowW = (w * cols) + (gap * (cols - 1));
+      const maxPreviewPx = Math.min(560, window.innerWidth - 64);
+      const scale = Math.min(2.0, maxPreviewPx / (totalRowW * MM_TO_PX));
+
+      const row = document.getElementById('q-preview-row');
+      row.style.gap = `${gap * MM_TO_PX * scale}px`;
+      row.innerHTML = '';
+
+      const code = document.getElementById('q-code').value || '8851234567890';
+      const showCode = document.getElementById('q-show-code').checked;
+      const format = document.getElementById('q-bc-type').value;
+
+      for (let c = 0; c < cols; c++) {
+        const cell = document.createElement('div');
+        cell.className = 'label-paper flex flex-col items-center justify-between text-center text-slate-900 rounded-[2px]';
+        cell.style.width = `${w * MM_TO_PX * scale}px`;
+        cell.style.height = `${h * MM_TO_PX * scale}px`;
+        cell.style.padding = `${padMm * scale}mm ${padMm * scale}mm`;
+        cell.style.boxSizing = 'border-box';
+        cell.innerHTML = buildQuickLabelHTML(scale);
+        row.appendChild(cell);
+
+        const svg = cell.querySelector('.bc-target');
+        if (svg) {
+          try {
+            JsBarcode(svg, code, {
+              format: format, width: 1.4 * scale, height: bcH * scale,
+              displayValue: showCode, fontSize: Math.round(9 * scale), margin: 0
+            });
+          } catch (e) {
+            JsBarcode(svg, code, { format: 'CODE128', width: 1.4 * scale, height: bcH * scale, displayValue: showCode, fontSize: Math.round(9 * scale), margin: 0 });
+          }
+        }
+      }
+
+      document.getElementById('q-size-badge').textContent = `ดวงละ ${w}×${h} mm • ${cols} ดวง/แถว (รวมความกว้างแถว ${totalRowW} mm)`;
+    }
+
+    // ================= MODE 2: FREEFORM (รองรับทั้ง Mouse และ Touch) =================
+    function loadFreeTemplate(type) {
+      if (type === 'price') {
+        document.getElementById('f-width').value = 60;
+        document.getElementById('f-height').value = 40;
+        freeElements = [
+          { id: 'e1', type: 'box', x: 4, y: 4, w: 218, h: 142, text: '', size: 12 },
+          { id: 'e2', type: 'text', x: 14, y: 12, text: 'สินค้าพิเศษ ลดราคา', size: 15, bold: true },
+          { id: 'e3', type: 'line', x: 12, y: 36, w: 202, h: 2 },
+          { id: 'e4', type: 'text', x: 14, y: 46, text: 'ราคา 199.-', size: 22, bold: true },
+          { id: 'e5', type: 'barcode', x: 18, y: 86, text: '8850001112223', size: 32 }
+        ];
+      } else {
+        document.getElementById('f-width').value = 100;
+        document.getElementById('f-height').value = 75;
+        freeElements = [
+          { id: 'e1', type: 'text', x: 16, y: 12, text: 'ผู้ส่ง: ร้านค้าออนไลน์', size: 14, bold: true },
+          { id: 'e2', type: 'line', x: 14, y: 38, w: 345, h: 2 },
+          { id: 'e3', type: 'text', x: 16, y: 50, text: 'ผู้รับ: คุณสมชาย ใจดี\n123/45 ถ.เพชรเกษม สมุทรสาคร 74130', size: 15, bold: true },
+          { id: 'e4', type: 'qr', x: 270, y: 170, text: 'https://example.com/track/1234', size: 80 }
+        ];
+      }
+      renderFreeformCanvas();
+    }
+
+    function addFreeEl(type) {
+      const id = 'el_' + Date.now();
+      const el = { id, type, x: 20, y: 20, text: 'ข้อความใหม่', size: 14, bold: false, w: 120, h: 60 };
+      if (type === 'barcode') { el.text = '1234567890'; el.size = 35; }
+      if (type === 'qr') { el.text = 'https://google.com'; el.size = 64; }
+      if (type === 'line') { el.w = 150; el.h = 2; }
+      freeElements.push(el);
+      selectedElId = id;
+      renderFreeformCanvas();
+    }
+
+    function renderFreeformCanvas(targetContainer = null, isPrint = false) {
+      const w = Number(document.getElementById('f-width').value) || 60;
+      const h = Number(document.getElementById('f-height').value) || 40;
+      const canvas = targetContainer || document.getElementById('f-canvas');
+      canvas.style.width = isPrint ? `${w}mm` : `${w * MM_TO_PX}px`;
+      canvas.style.height = isPrint ? `${h}mm` : `${h * MM_TO_PX}px`;
+      canvas.innerHTML = '';
+
+      freeElements.forEach(el => {
+        const div = document.createElement('div');
+        div.className = 'canvas-el' + (!isPrint && el.id === selectedElId ? ' selected' : '');
+        div.style.left = `${el.x}px`;
+        div.style.top = `${el.y}px`;
+        if (!isPrint) {
+          div.onmousedown = (e) => startDrag(e, el);
+          div.ontouchstart = (e) => startDrag(e, el);
+          div.onclick = (e) => { e.stopPropagation(); selectFreeEl(el.id); };
+        }
+
+        if (el.type === 'text') {
+          div.style.fontSize = `${el.size}px`;
+          div.style.fontWeight = el.bold ? '700' : '400';
+          div.style.lineHeight = '1.45';
+          div.style.whiteSpace = 'pre-wrap';
+          div.textContent = el.text;
+        } else if (el.type === 'line') {
+          div.style.width = `${el.w}px`;
+          div.style.height = `${el.h}px`;
+          div.style.background = '#000';
+          div.style.padding = '0';
+        } else if (el.type === 'box') {
+          div.style.width = `${el.w}px`;
+          div.style.height = `${el.h}px`;
+          div.style.border = '2px solid #000';
+          div.style.padding = '0';
+        } else if (el.type === 'barcode') {
+          const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+          div.appendChild(svg);
+          try { JsBarcode(svg, el.text || '0000', { format: 'CODE128', width: 1.4, height: el.size || 35, displayValue: true, fontSize: 11, margin: 0 }); } catch (e) {}
+        } else if (el.type === 'qr') {
+          const qrBox = document.createElement('div');
+          div.appendChild(qrBox);
+          new QRCode(qrBox, { text: el.text || 'QR', width: el.size || 64, height: el.size || 64 });
+        }
+        canvas.appendChild(div);
+      });
+      if (!isPrint) renderPropsPanel();
+    }
+
+    function selectFreeEl(id, e) {
+      if (e && e.target !== document.getElementById('f-canvas')) return;
+      selectedElId = id;
+      renderFreeformCanvas();
+    }
+
+    function getClientXY(ev) {
+      if (ev.touches && ev.touches.length > 0) return { x: ev.touches[0].clientX, y: ev.touches[0].clientY };
+      return { x: ev.clientX, y: ev.clientY };
+    }
+
+    function startDrag(e, el) {
+      if (e.cancelable) e.preventDefault();
+      selectedElId = el.id;
+      const pt = getClientXY(e);
+      const startX = pt.x - el.x;
+      const startY = pt.y - el.y;
+
+      function onMove(ev) {
+        if (ev.cancelable) ev.preventDefault();
+        const cur = getClientXY(ev);
+        el.x = Math.max(0, Math.round(cur.x - startX));
+        el.y = Math.max(0, Math.round(cur.y - startY));
+        renderFreeformCanvas();
+      }
+      function onUp() {
+        window.removeEventListener('mousemove', onMove);
+        window.removeEventListener('mouseup', onUp);
+        window.removeEventListener('touchmove', onMove);
+        window.removeEventListener('touchend', onUp);
+      }
+      window.addEventListener('mousemove', onMove);
+      window.addEventListener('mouseup', onUp);
+      window.addEventListener('touchmove', onMove, { passive: false });
+      window.addEventListener('touchend', onUp);
+    }
+
+    function renderPropsPanel() {
+      const panel = document.getElementById('f-props-panel');
+      const el = freeElements.find(x => x.id === selectedElId);
+      if (!el) {
+        panel.innerHTML = '<div class="text-slate-400 text-center py-6">คลิกเลือกชิ้นส่วนบนสติ๊กเกอร์เพื่อแก้ไข</div>';
+        return;
+      }
+      let html = `<div class="space-y-2.5 text-left text-slate-700">`;
+      if (['text', 'barcode', 'qr'].includes(el.type)) {
+        html += `<div><label class="text-xs text-slate-500">ข้อความ / ค่า</label>
+          <textarea oninput="updateEl('text', this.value)" class="w-full border border-slate-300 rounded p-2 text-xs" rows="2">${el.text}</textarea></div>`;
+      }
+      if (['text', 'barcode', 'qr'].includes(el.type)) {
+        html += `<div><label class="text-xs text-slate-500">ขนาด</label>
+          <input type="number" value="${el.size}" oninput="updateEl('size', Number(this.value))" class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs"></div>`;
+      }
+      if (['line', 'box'].includes(el.type)) {
+        html += `<div class="grid grid-cols-2 gap-2">
+          <div><label class="text-xs text-slate-500">กว้าง</label><input type="number" value="${el.w}" oninput="updateEl('w', Number(this.value))" class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs"></div>
+          <div><label class="text-xs text-slate-500">สูง</label><input type="number" value="${el.h}" oninput="updateEl('h', Number(this.value))" class="w-full border border-slate-300 rounded px-2 py-1.5 text-xs"></div>
+        </div>`;
+      }
+      if (el.type === 'text') {
+        html += `<label class="flex items-center gap-2 text-xs cursor-pointer"><input type="checkbox" ${el.bold ? 'checked' : ''} onchange="updateEl('bold', this.checked)" class="w-4 h-4 accent-blue-600"> ตัวหนา (Bold)</label>`;
+      }
+      html += `<button onclick="deleteSelectedEl()" class="w-full mt-2 inline-flex items-center justify-center gap-1.5 bg-red-50 text-red-600 hover:bg-red-100 py-2 rounded-lg text-xs font-semibold transition">
+        <i data-lucide="trash-2" class="w-3.5 h-3.5"></i><span>ลบชิ้นส่วนนี้</span>
+      </button></div>`;
+      panel.innerHTML = html;
+      refreshIcons();
+    }
+
+    function updateEl(key, val) {
+      const el = freeElements.find(x => x.id === selectedElId);
+      if (el) { el[key] = val; renderFreeformCanvas(); }
+    }
+    function deleteSelectedEl() {
+      freeElements = freeElements.filter(x => x.id !== selectedElId);
+      selectedElId = null;
+      renderFreeformCanvas();
+    }
+
+    // ================= PRINTING =================
+    function printLabels() {
+      const isQuick = currentMode === 'quick';
+      const w = Number(document.getElementById(isQuick ? 'q-width' : 'f-width').value) || 32;
+      const h = Number(document.getElementById(isQuick ? 'q-height' : 'f-height').value) || 20;
+      const cols = Number(document.getElementById(isQuick ? 'q-cols' : 'f-cols').value) || 1;
+      const gap = Number(document.getElementById(isQuick ? 'q-gap' : 'f-gap').value) || 0;
+      const copies = Math.max(1, Number(document.getElementById(isQuick ? 'q-copies' : 'f-copies').value) || 1);
+
+      const totalRowW = (w * cols) + (gap * (cols - 1));
+      const totalRows = Math.ceil(copies / cols);
+
+      document.getElementById('dynamic-page-style').textContent =
+        `@media print { @page { size: ${totalRowW}mm ${h}mm; margin: 0; } }`;
+
+      const printArea = document.getElementById('print-area');
+      printArea.innerHTML = '';
+
+      const bcH = Number(document.getElementById('q-bc-height').value) || 22;
+      const padMm = Number(document.getElementById('q-pad-mm').value) || 1.5;
+      const code = document.getElementById('q-code').value || '8851234567890';
+      const showCode = document.getElementById('q-show-code').checked;
+      const bcFormat = document.getElementById('q-bc-type').value;
+
+      let printedCount = 0;
+      for (let r = 0; r < totalRows; r++) {
+        const row = document.createElement('div');
+        row.className = 'print-row';
+        row.style.width = `${totalRowW}mm`;
+        row.style.height = `${h}mm`;
+        row.style.gap = `${gap}mm`;
+
+        for (let c = 0; c < cols; c++) {
+          const cell = document.createElement('div');
+          cell.className = 'print-cell';
+          cell.style.width = `${w}mm`;
+          cell.style.height = `${h}mm`;
+
+          if (printedCount < copies) {
+            if (isQuick) {
+              cell.style.display = 'flex';
+              cell.style.flexDirection = 'column';
+              cell.style.alignItems = 'center';
+              cell.style.justifyContent = 'space-between';
+              cell.style.padding = `${padMm}mm ${padMm}mm`;
+              cell.style.boxSizing = 'border-box';
+              cell.style.textAlign = 'center';
+              cell.innerHTML = buildQuickLabelHTML(1);
+              const svg = cell.querySelector('.bc-target');
+              if (svg) {
+                try {
+                  JsBarcode(svg, code, { format: bcFormat, width: 1.4, height: bcH, displayValue: showCode, fontSize: 9, margin: 0 });
+                } catch (e) {
+                  JsBarcode(svg, code, { format: 'CODE128', width: 1.4, height: bcH, displayValue: showCode, fontSize: 9, margin: 0 });
+                }
+              }
+            } else {
+              renderFreeformCanvas(cell, true);
+            }
+            printedCount++;
+          }
+          row.appendChild(cell);
+        }
+        printArea.appendChild(row);
+      }
+
+      setTimeout(() => window.print(), 250);
+    }
+
+    // ================= EXPORT & SHARE PDF (300 DPI) =================
+    function shareOrDownloadPDF(action = 'download') {
+      const isQuick = currentMode === 'quick';
+      const w = Number(document.getElementById(isQuick ? 'q-width' : 'f-width').value) || 32;
+      const h = Number(document.getElementById(isQuick ? 'q-height' : 'f-height').value) || 20;
+      const cols = Number(document.getElementById(isQuick ? 'q-cols' : 'f-cols').value) || 1;
+      const gap = Number(document.getElementById(isQuick ? 'q-gap' : 'f-gap').value) || 0;
+      const copies = Math.max(1, Number(document.getElementById(isQuick ? 'q-copies' : 'f-copies').value) || 1);
+
+      const totalRowW = (w * cols) + (gap * (cols - 1));
+      const totalRows = Math.ceil(copies / cols);
+
+      const bcH = Number(document.getElementById('q-bc-height').value) || 22;
+      const padMm = Number(document.getElementById('q-pad-mm').value) || 1.5;
+      const code = document.getElementById('q-code').value || '8851234567890';
+      const name = document.getElementById('q-name').value || 'ชื่อสินค้า';
+      const shelf = Number(document.getElementById('q-shelf-life').value) || 0;
+      const showName = document.getElementById('q-show-name').checked;
+      const showBc = document.getElementById('q-show-barcode').checked;
+      const showCode = document.getElementById('q-show-code').checked;
+      const showMfg = document.getElementById('q-show-mfg').checked;
+      const showExp = document.getElementById('q-show-exp').checked;
+      const dir = Number(document.getElementById('q-mfg-dir').value);
+      const offset = Number(document.getElementById('q-mfg-offset').value) || 0;
+      const yearType = document.getElementById('q-year-type').value;
+      const bcFormat = document.getElementById('q-bc-type').value;
+      const nameSize = Number(document.getElementById('q-name-size').value) || 8.5;
+      const dateSize = Number(document.getElementById('q-date-size').value) || 7.5;
+
+      const mfg = new Date();
+      mfg.setDate(mfg.getDate() + (dir * offset));
+      const exp = new Date(mfg.getTime());
+      exp.setMonth(exp.getMonth() + shelf);
+
+      function renderCellToDataURL() {
+        const dpiScale = 12; // ~300 DPI
+        const cw = Math.round(w * dpiScale);
+        const ch = Math.round(h * dpiScale);
+        const canvas = document.createElement('canvas');
+        canvas.width = cw;
+        canvas.height = ch;
+        const ctx = canvas.getContext('2d');
+
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, cw, ch);
+        ctx.fillStyle = '#000000';
+
+        const padPx = padMm * dpiScale;
+        let curY = padPx;
+
+        if (showBc) {
+          const bcCanvas = document.createElement('canvas');
+          try {
+            JsBarcode(bcCanvas, code, {
+              format: bcFormat, width: 2, height: bcH * 1.4,
+              displayValue: showCode, fontSize: 18, margin: 0,
+              font: 'Sarabun, sans-serif'
+            });
+          } catch (e) {
+            JsBarcode(bcCanvas, code, {
+              format: 'CODE128', width: 2, height: bcH * 1.4,
+              displayValue: showCode, fontSize: 18, margin: 0,
+              font: 'Sarabun, sans-serif'
+            });
+          }
+          const maxBcW = cw - (padPx * 2);
+          const maxBcH = ch * 0.48;
+          const ratio = Math.min(maxBcW / bcCanvas.width, maxBcH / bcCanvas.height);
+          const drawW = bcCanvas.width * ratio;
+          const drawH = bcCanvas.height * ratio;
+          const drawX = (cw - drawW) / 2;
+          ctx.drawImage(bcCanvas, drawX, curY, drawW, drawH);
+          curY += drawH + (dpiScale * 0.8);
+        } else if (showCode) {
+          ctx.font = `700 ${Math.round(dateSize * dpiScale * 0.34)}px monospace`;
+          ctx.textAlign = 'center';
+          ctx.fillText(code, cw / 2, curY + (dpiScale * 2.2));
+          curY += dpiScale * 3.0;
+        }
+
+        if (showName) {
+          const fSize = Math.round(nameSize * dpiScale * 0.34);
+          ctx.font = `600 ${fSize}px Sarabun, sans-serif`;
+          ctx.textAlign = 'center';
+          ctx.fillText(name, cw / 2, curY + fSize, cw - (padPx * 2));
+        }
+
+        if (showMfg || showExp) {
+          const dSize = Math.round(dateSize * dpiScale * 0.33);
+          ctx.font = `500 ${dSize}px Sarabun, sans-serif`;
+          ctx.textAlign = 'left';
+          const lineH = dSize * 1.3;
+          let bottomY = ch - padPx;
+          if (showExp) {
+            ctx.fillText(`ควรใช้ก่อน : ${formatDateThai(exp, yearType)}`, padPx, bottomY, cw - (padPx * 2));
+            bottomY -= lineH;
+          }
+          if (showMfg) {
+            ctx.fillText(`วันที่ผลิต : ${formatDateThai(mfg, yearType)}`, padPx, bottomY, cw - (padPx * 2));
+          }
+        }
+
+        return canvas.toDataURL('image/png');
+      }
+
+      setLoading(true, action === 'share' ? 'กำลังเตรียมไฟล์สำหรับแชร์...' : 'กำลังสร้างไฟล์ PDF...');
+      setTimeout(async () => {
+        try {
+          if (!window.jspdf || !window.jspdf.jsPDF) {
+            throw new Error('โหลดไลบรารี jsPDF ไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ');
+          }
+          const cellImg = renderCellToDataURL();
+          const { jsPDF } = window.jspdf;
+          const pdf = new jsPDF({
+            unit: 'mm',
+            format: [totalRowW, h],
+            orientation: totalRowW >= h ? 'landscape' : 'portrait'
+          });
+
+          let printedCount = 0;
+          for (let r = 0; r < totalRows; r++) {
+            if (r > 0) pdf.addPage([totalRowW, h], totalRowW >= h ? 'landscape' : 'portrait');
+            for (let c = 0; c < cols; c++) {
+              if (printedCount < copies) {
+                const x = c * (w + gap);
+                pdf.addImage(cellImg, 'PNG', x, 0, w, h);
+                printedCount++;
+              }
+            }
+          }
+
+          const fileName = `TSC_Label_${code}_${totalRowW}x${h}mm.pdf`;
+          if (action === 'share' && navigator.canShare) {
+            const pdfBlob = pdf.output('blob');
+            const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
+            if (navigator.canShare({ files: [pdfFile] })) {
+              await navigator.share({
+                title: 'ไฟล์สติ๊กเกอร์สำหรับพิมพ์',
+                text: `สติ๊กเกอร์สินค้า ${name} (${totalRowW}x${h} mm)`,
+                files: [pdfFile]
+              });
+              return;
+            }
+          }
+          pdf.save(fileName);
+        } catch (err) {
+          if (err && err.name !== 'AbortError') {
+            alert('สร้าง/แชร์ PDF ไม่สำเร็จ: ' + err.message);
+          }
+        } finally {
+          setLoading(false);
+        }
+      }, 50);
+    }
+
+    // อัปเดตขนาด Preview อัตโนมัติเมื่อหมุนจอมือถือ
+    window.addEventListener('resize', () => {
+      if (currentMode === 'quick') renderQuickPreview();
+    });
+  </script>
+</body>
+</html>
