@@ -1279,14 +1279,17 @@
       const exp = new Date(mfg.getTime());
       exp.setMonth(exp.getMonth() + shelf);
 
-      function renderCellToDataURL() {
-        const dpiScale = 12; // ~300 DPI
+    function renderCellToDataURL() {
+        const dpiScale = 24; // เพิ่มเป็น ~600 DPI เพื่อความคมชัดสูงสุด
         const cw = Math.round(w * dpiScale);
         const ch = Math.round(h * dpiScale);
         const canvas = document.createElement('canvas');
         canvas.width = cw;
         canvas.height = ch;
         const ctx = canvas.getContext('2d');
+
+        // ปิดการเกลี่ยภาพเบลอ
+        ctx.imageSmoothingEnabled = false;
 
         ctx.fillStyle = '#ffffff';
         ctx.fillRect(0, 0, cw, ch);
@@ -1299,23 +1302,23 @@
           const bcCanvas = document.createElement('canvas');
           try {
             JsBarcode(bcCanvas, code, {
-              format: bcFormat, width: 2, height: bcH * 1.4,
-              displayValue: showCode, fontSize: 18, margin: 0,
+              format: bcFormat, width: 4, height: bcH * 2.8,
+              displayValue: showCode, fontSize: 36, margin: 0,
               font: 'Sarabun, sans-serif'
             });
           } catch (e) {
             JsBarcode(bcCanvas, code, {
-              format: 'CODE128', width: 2, height: bcH * 1.4,
-              displayValue: showCode, fontSize: 18, margin: 0,
+              format: 'CODE128', width: 4, height: bcH * 2.8,
+              displayValue: showCode, fontSize: 36, margin: 0,
               font: 'Sarabun, sans-serif'
             });
           }
           const maxBcW = cw - (padPx * 2);
           const maxBcH = ch * 0.48;
           const ratio = Math.min(maxBcW / bcCanvas.width, maxBcH / bcCanvas.height);
-          const drawW = bcCanvas.width * ratio;
-          const drawH = bcCanvas.height * ratio;
-          const drawX = (cw - drawW) / 2;
+          const drawW = Math.round(bcCanvas.width * ratio);
+          const drawH = Math.round(bcCanvas.height * ratio);
+          const drawX = Math.round((cw - drawW) / 2);
           ctx.drawImage(bcCanvas, drawX, curY, drawW, drawH);
           curY += drawH + (dpiScale * 0.8);
         } else if (showCode) {
@@ -1327,14 +1330,14 @@
 
         if (showName) {
           const fSize = Math.round(nameSize * dpiScale * 0.34);
-          ctx.font = `600 ${fSize}px Sarabun, sans-serif`;
+          ctx.font = `700 ${fSize}px Sarabun, sans-serif`; // เปลี่ยนเป็นตัวหนา 700 เพื่อให้เส้นชัดขึ้น
           ctx.textAlign = 'center';
           ctx.fillText(name, cw / 2, curY + fSize, cw - (padPx * 2));
         }
 
         if (showMfg || showExp) {
           const dSize = Math.round(dateSize * dpiScale * 0.33);
-          ctx.font = `500 ${dSize}px Sarabun, sans-serif`;
+          ctx.font = `700 ${dSize}px Sarabun, sans-serif`; // เปลี่ยนเป็นตัวหนา 700
           ctx.textAlign = 'left';
           const lineH = dSize * 1.3;
           let bottomY = ch - padPx;
@@ -1347,58 +1350,18 @@
           }
         }
 
+        // แปลงทุกพิกเซลให้เป็น "ดำสนิท" หรือ "ขาวสนิท" (ตัดสีเทาออก 100%)
+        const imgData = ctx.getImageData(0, 0, cw, ch);
+        const d = imgData.data;
+        for (let i = 0; i < d.length; i += 4) {
+          const avg = (d[i] + d[i + 1] + d[i + 2]) / 3;
+          const v = avg < 180 ? 0 : 255;
+          d[i] = d[i + 1] = d[i + 2] = v;
+        }
+        ctx.putImageData(imgData, 0, 0);
+
         return canvas.toDataURL('image/png');
       }
-
-      setLoading(true, action === 'share' ? 'กำลังเตรียมไฟล์สำหรับแชร์...' : 'กำลังสร้างไฟล์ PDF...');
-      setTimeout(async () => {
-        try {
-          if (!window.jspdf || !window.jspdf.jsPDF) {
-            throw new Error('โหลดไลบรารี jsPDF ไม่สำเร็จ กรุณารีเฟรชหน้าเว็บ');
-          }
-          const cellImg = renderCellToDataURL();
-          const { jsPDF } = window.jspdf;
-          const pdf = new jsPDF({
-            unit: 'mm',
-            format: [totalRowW, h],
-            orientation: totalRowW >= h ? 'landscape' : 'portrait'
-          });
-
-          let printedCount = 0;
-          for (let r = 0; r < totalRows; r++) {
-            if (r > 0) pdf.addPage([totalRowW, h], totalRowW >= h ? 'landscape' : 'portrait');
-            for (let c = 0; c < cols; c++) {
-              if (printedCount < copies) {
-                const x = c * (w + gap);
-                pdf.addImage(cellImg, 'PNG', x, 0, w, h);
-                printedCount++;
-              }
-            }
-          }
-
-          const fileName = `TSC_Label_${code}_${totalRowW}x${h}mm.pdf`;
-          if (action === 'share' && navigator.canShare) {
-            const pdfBlob = pdf.output('blob');
-            const pdfFile = new File([pdfBlob], fileName, { type: 'application/pdf' });
-            if (navigator.canShare({ files: [pdfFile] })) {
-              await navigator.share({
-                title: 'ไฟล์สติ๊กเกอร์สำหรับพิมพ์',
-                text: `สติ๊กเกอร์สินค้า ${name} (${totalRowW}x${h} mm)`,
-                files: [pdfFile]
-              });
-              return;
-            }
-          }
-          pdf.save(fileName);
-        } catch (err) {
-          if (err && err.name !== 'AbortError') {
-            alert('สร้าง/แชร์ PDF ไม่สำเร็จ: ' + err.message);
-          }
-        } finally {
-          setLoading(false);
-        }
-      }, 50);
-    }
 
     // อัปเดตขนาด Preview อัตโนมัติเมื่อหมุนจอมือถือ
     window.addEventListener('resize', () => {
