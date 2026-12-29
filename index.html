@@ -956,6 +956,15 @@
         if (showExp) html += `<div>ควรใช้ก่อน : ${formatDateThai(exp, yearType)}</div>`;
         html += `</div>`;
       }
+      if (showName) {
+        html += `<div style="font-size:${(nameSize * scale).toFixed(1)}px; font-weight:600; line-height:1.55; width:100%; word-break:break-word; flex-shrink:0; margin-bottom:${2.5*scale}px;">${name}</div>`;
+      }
+      if (showMfg || showExp) {
+        html += `<div style="font-size:${(dateSize * scale).toFixed(1)}px; line-height:1.55; width:100%; text-align:left; flex-shrink:0;">`;
+        if (showMfg) html += `<div style="margin-bottom:${1*scale}px;">วันที่ผลิต : ${formatDateThai(mfg, yearType)}</div>`;
+        if (showExp) html += `<div>ควรใช้ก่อน : ${formatDateThai(exp, yearType)}</div>`;
+        html += `</div>`;
+      }
       return html;
     }
 
